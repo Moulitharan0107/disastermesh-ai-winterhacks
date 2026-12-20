@@ -7,8 +7,10 @@ frontend:
     build:
       commands:
         - npm run build
+        - mkdir -p dist
+        - cp -r .vercel/output/static/. dist/
   artifacts:
-    baseDirectory: .vercel/output/static
+    baseDirectory: dist
     files:
       - '**/*'
   cache:
