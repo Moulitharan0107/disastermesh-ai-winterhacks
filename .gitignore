@@ -29,3 +29,9 @@ yarn-debug.log*
 yarn-error.log*
 .vercel
 .env*
+!.env.example
+
+# Local AWS CLI credentials (never commit)
+.aws/
+**/.aws/
+aws-lambda/node_modules/

@@ -3,7 +3,7 @@ import { db } from '@/db/database';
 import { useApp } from '@/store/AppStore';
 import { Card, StatCard, PageHeader, Badge, Button } from '@/components/ui';
 import { runAllAgents } from '@/engine/agents';
-import { attemptDelivery } from '@/engine/sync';
+import { syncQueueWithAws } from '@/engine/sync';
 import { subscribeEventIngested } from '@/engine/relayClient';
 import type { Incident, RescueTask, InventoryItem, SyncEvent, Peer, AgentRecommendation } from '@/types';
 import {
@@ -65,15 +65,19 @@ export function Dashboard() {
   const totalInventory = inventory.reduce((s, i) => s + i.quantity, 0);
   const pendingEvents = events.filter((e) => e.status === 'pending').length;
   const failedEvents = events.filter((e) => e.status === 'failed').length;
-  const ackedEvents = events.filter((e) => e.status === 'acknowledged').length;
+  const ackedEvents = events.filter((e) => e.status === 'acknowledged' || e.status === 'synced' || e.syncedToAws).length;
   const onlinePeers = peers.filter((p) => p.status === 'online').length;
 
   const handleSync = async () => {
     setLoading(true);
-    const result = await attemptDelivery();
+    const result = await syncQueueWithAws();
     await loadData();
     setLoading(false);
-    if (result.delivered > 0) {
+    if (result.awsAttempted && result.awsError) {
+      toast(`Offline or AWS unreachable — items kept in local queue as Pending`, 'warning');
+    } else if (result.awsSynced > 0) {
+      toast(`Synced ${result.awsSynced} pending item(s) to AWS DynamoDB`, 'success');
+    } else if (result.delivered > 0) {
       toast(`Synced ${result.delivered} events successfully`, 'success');
     } else if (result.retried > 0) {
       toast(`Retried ${result.retried} events — some peers may be offline`, 'warning');

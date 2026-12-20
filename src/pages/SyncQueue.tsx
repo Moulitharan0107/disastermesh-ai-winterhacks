@@ -4,7 +4,7 @@ import { useApp } from '@/store/AppStore';
 import {
   Card, PageHeader, Button, Badge, EmptyState, formatTime,
 } from '@/components/ui';
-import { attemptDelivery, replayEvent } from '@/engine/sync';
+import { replayEvent, syncQueueWithAws } from '@/engine/sync';
 import type { SyncEvent } from '@/types';
 import {
   RefreshCw, ArrowRight, CheckCircle2, Clock, XCircle, RotateCw,
@@ -30,10 +30,16 @@ export function SyncQueue() {
 
   const handleSync = async () => {
     setSyncing(true);
-    const result = await attemptDelivery();
+    const result = await syncQueueWithAws();
     await loadData();
     setSyncing(false);
-    toast(`Delivered: ${result.delivered}, Retried: ${result.retried}, Failed: ${result.failed}`, result.delivered > 0 ? 'success' : 'info');
+    if (result.awsAttempted && result.awsError) {
+      toast(`Local queue kept as Pending. AWS: ${result.awsError}`, 'warning');
+    } else if (result.awsSynced > 0) {
+      toast(`Synced ${result.awsSynced} item(s) to AWS DynamoDB. Local: ${result.delivered} delivered`, 'success');
+    } else {
+      toast(`Delivered: ${result.delivered}, Retried: ${result.retried}, Failed: ${result.failed}`, result.delivered > 0 ? 'success' : 'info');
+    }
   };
 
   const handleReplay = async (eventId: string) => {
@@ -49,7 +55,7 @@ export function SyncQueue() {
   const peerMap = new Map(peers.map((p) => [p.id, p] as const));
 
   const pending = events.filter((e) => e.status === 'pending');
-  const delivered = events.filter((e) => e.status === 'delivered' || e.status === 'acknowledged');
+  const delivered = events.filter((e) => e.status === 'delivered' || e.status === 'acknowledged' || e.status === 'synced' || e.syncedToAws);
   const failed = events.filter((e) => e.status === 'failed');
 
   return (
@@ -60,7 +66,7 @@ export function SyncQueue() {
         action={
           <Button onClick={handleSync} disabled={syncing}>
             <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-            Attempt Delivery
+            Sync
           </Button>
         }
       />
@@ -104,25 +110,28 @@ export function SyncQueue() {
             <Card key={evt.id} className="p-4">
               <div className="flex items-start gap-3">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                  evt.status === 'acknowledged' ? 'bg-mint/20 text-teal-deep' :
+                  evt.status === 'acknowledged' || evt.status === 'synced' || evt.syncedToAws ? 'bg-mint/20 text-teal-deep' :
                   evt.status === 'failed' ? 'bg-coral/15 text-coral-dark' :
                   evt.status === 'pending' ? 'bg-amber/15 text-amber-dark' :
                   'bg-teal/10 text-teal'
                 }`}>
                   {evt.status === 'pending' ? <Clock className="w-4 h-4" /> :
                    evt.status === 'failed' ? <XCircle className="w-4 h-4" /> :
-                   evt.status === 'acknowledged' ? <CheckCircle2 className="w-4 h-4" /> :
+                   evt.status === 'acknowledged' || evt.status === 'synced' || evt.syncedToAws ? <CheckCircle2 className="w-4 h-4" /> :
                    <ArrowRight className="w-4 h-4" />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
                     <Badge color={
-                      evt.status === 'acknowledged' ? 'mint' :
+                      evt.status === 'acknowledged' || evt.status === 'synced' || evt.syncedToAws ? 'mint' :
                       evt.status === 'failed' ? 'coral' :
                       evt.status === 'pending' ? 'amber' : 'teal'
-                    } size="sm">{evt.status}</Badge>
+                    } size="sm">{evt.syncedToAws && evt.status !== 'synced' ? `${evt.status} · AWS` : evt.status}</Badge>
                     <Badge color="slate" size="sm">{evt.entityKind} · {evt.eventKind}</Badge>
                     <span className="text-xs text-slate-muted">v{evt.version}</span>
+                    {(evt.status === 'synced' || evt.syncedToAws) && (
+                      <Badge color="mint" size="sm">Synced to AWS</Badge>
+                    )}
                     {evt.isDemo && <Badge color="slate" size="sm">DEMO</Badge>}
                     {evt.retries > 0 && <Badge color="amber" size="sm">retry {evt.retries}/{evt.maxRetries}</Badge>}
                   </div>

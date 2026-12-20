@@ -1,4 +1,5 @@
 import { db, generateId } from '@/db/database';
+import { flushPendingToAws } from '@/engine/awsSync';
 import type {
   SyncEvent,
   ProcessedEvent,
@@ -557,6 +558,31 @@ export async function attemptDelivery(): Promise<{
   }
 
   return { delivered, failed, retried };
+}
+
+/**
+ * Local store-and-forward delivery, then optional AWS DynamoDB relay.
+ * Pending items stay pending if the browser is offline or the AWS request fails.
+ */
+export async function syncQueueWithAws(): Promise<{
+  delivered: number;
+  failed: number;
+  retried: number;
+  awsSynced: number;
+  awsAttempted: boolean;
+  awsError?: string;
+}> {
+  const pendingSnapshot = await db.syncEvents.where("status").equals("pending").toArray();
+  const local = await attemptDelivery();
+  const aws = await flushPendingToAws(pendingSnapshot);
+  return {
+    delivered: local.delivered,
+    failed: local.failed,
+    retried: local.retried,
+    awsSynced: aws.syncedIds.length,
+    awsAttempted: aws.attempted,
+    awsError: aws.error,
+  };
 }
 
 export async function replayEvent(eventId: string): Promise<{

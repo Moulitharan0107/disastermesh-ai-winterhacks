@@ -92,6 +92,13 @@
 │             Cloud Mesh Relay (Vercel Serverless)              │
 │   - POST / GET Server Functions with Deduplicated Events     │
 │   - Real-Time Cross-Device Delta Broadcast                    │
+└───────────────────────────────┬───────────────────────────────┘
+                                │
+                                ▼
+┌───────────────────────────────────────────────────────────────┐
+│          AWS Cloud Sync Relay (Lambda Function URL)           │
+│   - GET /incidents  → scan DynamoDB DisasterMeshIncidents     │
+│   - POST /sync      → PutCommand queue items, { syncedIds }   │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -138,6 +145,8 @@ disastermesh-ai/
 │   ├── store/
 │   │   └── AppStore.ts        # Global reactive context store
 │   └── styles.css             # Tailwind v4 configuration & theme variables
+├── aws-lambda/                # AWS DynamoDB Cloud Sync Relay (Function URL)
+│   └── index.mjs              # GET /incidents, POST /sync
 ├── server/                    # Nitro server middleware
 ├── vercel.json                # Vercel deployment configuration
 ├── vite.config.ts             # Vite configuration with Nitro Vercel preset
@@ -171,7 +180,27 @@ disastermesh-ai/
    ```
    Open [http://localhost:8080](http://localhost:8080) in your browser.
 
-4. Run Quality Verification Gates:
+   Optional: copy `.env.example` to `.env` and set `VITE_AWS_SYNC_URL` after you deploy the AWS relay. Leave it empty to keep using the local IndexedDB queue only.
+
+---
+
+## AWS Cloud Sync Relay (Lambda + DynamoDB)
+
+Offline-first local store-and-forward still works when this URL is unset, the browser is offline, or the request fails. Pending Sync Queue items stay `Pending` until a successful `POST /sync`.
+
+1. **Create the DynamoDB table** in the AWS console: name `DisasterMeshIncidents`, partition key `id` (String). On-demand billing is enough for a hackathon.
+
+2. **Create a Node.js 20 Lambda**, paste `aws-lambda/index.mjs`, attach an IAM role with `dynamodb:Scan` and `dynamodb:PutItem` on that table, then zip the function with its dependencies:
+   ```bash
+   cd aws-lambda
+   npm install
+   ```
+
+3. **Enable a Lambda Function URL** (Auth type `NONE` for a demo). Allow CORS: origin `*`, methods `GET, POST, OPTIONS`.
+
+4. **Paste the Function URL** into a local `.env` (copied from `.env.example`) as `VITE_AWS_SYNC_URL` with no trailing slash, then restart `npm run dev`. Click **Sync** while online to write Pending queue items to DynamoDB.
+
+### Quality Verification Gates
    ```bash
    npm run typecheck   # TypeScript type validation
    npm run lint        # ESLint code style

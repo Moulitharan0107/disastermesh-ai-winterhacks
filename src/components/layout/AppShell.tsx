@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "@/store/AppStore";
+import { isAwsSyncConfigured, isBrowserOnline } from "@/engine/awsSync";
 
 export const NAV = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -42,8 +43,23 @@ export function AppShell({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [online, setOnline] = useState(() => isBrowserOnline());
   const { peers, currentPeerId, setCurrentPeerId, relayStatus, triggerCloudSync } = useApp();
   const activePeer = peers.find((p) => p.id === currentPeerId);
+  const awsConnected = isAwsSyncConfigured() && online;
+  const statusLabel = awsConnected ? "AWS DynamoDB Connected" : "Offline — Local Queue";
+
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    setOnline(isBrowserOnline());
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
 
   const go = (id: string) => {
     onNavigate(id);
@@ -79,15 +95,15 @@ export function AppShell({
             <button
               type="button"
               onClick={() => triggerCloudSync()}
-              title="Click to trigger manual cloud sync with other devices"
+              title={awsConnected ? "AWS Cloud Sync Relay is configured. Click to sync the local queue to DynamoDB." : "AWS not configured or offline. Click still runs local store-and-forward sync."}
               className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-wide transition-colors cursor-pointer border-sand bg-ivory hover:bg-mint-pale text-slate-forest"
             >
-              <Cloud className={`size-3.5 ${relayStatus === 'connected' ? 'text-teal' : relayStatus === 'syncing' ? 'text-amber animate-spin' : 'text-slate-muted'}`} />
+              <Cloud className={`size-3.5 ${relayStatus === 'syncing' ? 'text-amber animate-spin' : awsConnected ? 'text-teal' : 'text-slate-muted'}`} />
               <span>
-                {relayStatus === 'connected' ? 'Cloud: Live' : relayStatus === 'syncing' ? 'Syncing...' : relayStatus === 'offline' ? 'Cloud: Offline' : 'Cloud Sync'}
+                {relayStatus === 'syncing' ? 'Syncing...' : statusLabel}
               </span>
               <span
-                className={`size-1.5 rounded-full ${relayStatus === 'connected' ? 'bg-emerald-500 animate-pulse' : relayStatus === 'syncing' ? 'bg-amber' : 'bg-slate-400'}`}
+                className={`size-1.5 rounded-full ${awsConnected && relayStatus !== 'syncing' ? 'bg-emerald-500 animate-pulse' : relayStatus === 'syncing' ? 'bg-amber' : 'bg-slate-400'}`}
               />
             </button>
             <label className="text-xs text-slate-muted">

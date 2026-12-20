@@ -181,6 +181,7 @@ export function Incidents() {
                   )}
                   <Badge color={severityColor(inc.severity)} size="sm">{inc.severity}</Badge>
                   <Badge color={statusColor(inc.status)} size="sm">{inc.status.replace('_', ' ')}</Badge>
+                  {inc.syncedToAws && <Badge color="mint" size="sm">Synced to AWS</Badge>}
                 </div>
               </div>
 

@@ -15,7 +15,7 @@ import { EventLog } from "@/pages/EventLog";
 import { SyncQueue } from "@/pages/SyncQueue";
 import { Conflicts } from "@/pages/Conflicts";
 import { SystemTest } from "@/pages/SystemTest";
-import { togglePeerLink as togglePeerLinkDirect } from "@/engine/sync";
+import { togglePeerLink as togglePeerLinkDirect, syncQueueWithAws } from "@/engine/sync";
 import {
   startRelayAutoSync,
   syncWithCloudRelay,
@@ -63,8 +63,14 @@ export function App() {
 
   const triggerCloudSync = useCallback(async () => {
     if (!currentPeerId) return;
-    toast('Syncing with Cloud Mesh Relay...', 'info');
+    toast('Syncing local queue and AWS Cloud Relay...', 'info');
+    const awsRes = await syncQueueWithAws();
     const res = await syncWithCloudRelay(currentPeerId);
+    if (awsRes.awsAttempted && awsRes.awsError) {
+      toast(`AWS: ${awsRes.awsError}. Pending items kept in local queue.`, 'warning');
+    } else if (awsRes.awsSynced > 0) {
+      toast(`AWS DynamoDB: ${awsRes.awsSynced} item(s) synced`, 'success');
+    }
     if (res.error) {
       toast(`Relay Sync: ${res.error}`, 'error');
     } else {

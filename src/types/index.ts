@@ -34,7 +34,7 @@ export type InventoryCategory =
   | 'fuel';
 
 export type EventKind = 'create' | 'update' | 'delete' | 'reserve';
-export type SyncStatus = 'pending' | 'delivered' | 'failed' | 'acknowledged';
+export type SyncStatus = 'pending' | 'delivered' | 'failed' | 'acknowledged' | 'synced';
 export type ConflictStatus = 'unresolved' | 'resolved_accept_a' | 'resolved_accept_b' | 'resolved_merge';
 
 export type PeerStatus = 'online' | 'offline';
@@ -76,6 +76,8 @@ export interface Incident {
   createdAt: number;
   updatedAt: number;
   isDemo: boolean;
+  /** Set after a successful POST to the AWS Cloud Sync Relay. */
+  syncedToAws?: boolean;
 }
 
 export interface RescueTask {
@@ -149,6 +151,7 @@ export interface SyncEvent {
   failedAt: number | null;
   errorMessage: string | null;
   isDemo: boolean;
+  syncedToAws?: boolean;
 }
 
 export interface ProcessedEvent {
