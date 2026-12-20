@@ -25,6 +25,39 @@ export function isBrowserOnline(): boolean {
   return navigator.onLine;
 }
 
+export async function fetchAwsSyncRecords(): Promise<{ ok: boolean; items: unknown[]; error?: string }> {
+  if (!isAwsSyncConfigured()) {
+    return { ok: false, items: [], error: "not configured" };
+  }
+  if (!isBrowserOnline()) {
+    return { ok: false, items: [], error: "offline" };
+  }
+  const base = getAwsSyncUrl();
+  try {
+    const res = await fetch(`${base}/incidents`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      return { ok: false, items: [], error: `AWS fetch failed (${res.status})` };
+    }
+    const data = await res.json();
+    let items: unknown[] = [];
+    if (Array.isArray(data)) {
+      items = data;
+    } else if (Array.isArray((data as { items?: unknown })?.items)) {
+      items = (data as { items: unknown[] }).items;
+    } else if (Array.isArray((data as { events?: unknown })?.events)) {
+      items = (data as { events: unknown[] }).events;
+    } else if (data && typeof data === "object") {
+      items = [data];
+    }
+    return { ok: true, items };
+  } catch {
+    return { ok: false, items: [], error: "AWS fetch request failed" };
+  }
+}
+
 async function markEventsSyncedToAws(ids: string[]): Promise<void> {
   const unique = [...new Set(ids.filter(Boolean))];
   for (const id of unique) {
@@ -74,11 +107,27 @@ export async function flushPendingToAws(pendingEvents?: SyncEvent[]): Promise<{
   }
 
   const base = getAwsSyncUrl();
+  // Flatten each pending sync event so the stored record carries the incident
+  // fields at the top level (easy to find) while keeping the SyncEvent payload.
+  const records = pending.map((evt) => {
+    const payload = (evt.payload ?? {}) as Record<string, unknown>;
+    return {
+      ...payload,
+      id: evt.id,
+      eventId: evt.id,
+      entityKind: evt.entityKind,
+      eventKind: evt.eventKind,
+      sourcePeerId: evt.sourcePeerId,
+      version: evt.version,
+      timestamp: evt.timestamp,
+      payload,
+    };
+  });
   try {
     const res = await fetch(`${base}/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pending),
+      body: JSON.stringify(records),
     });
     if (!res.ok) {
       return {

@@ -1,7 +1,9 @@
 import { db } from '@/db/database';
 import { applyEvent, isEventProcessed, markEventProcessed } from '@/engine/sync';
 import { pushRelayEventsFn, pullRelayEventsFn } from '@/lib/mesh-relay';
+import { isAwsSyncConfigured, isBrowserOnline, fetchAwsSyncRecords } from '@/engine/awsSync';
 import type { SyncEvent } from '@/types';
+import type { Incident } from '@/types';
 
 export type RelaySyncStatus = 'idle' | 'syncing' | 'connected' | 'offline' | 'error';
 
@@ -12,7 +14,7 @@ const eventIngestedListeners = new Set<() => void>();
 export const GLOBAL_RELAY_CHANNEL = 'disastermesh_v2_live_mesh';
 const RELAY_HTTP_URL = `https://ntfy.sh/${GLOBAL_RELAY_CHANNEL}`;
 
-function setRelayStatus(status: RelaySyncStatus) {
+export function setRelayStatus(status: RelaySyncStatus) {
   relayStatus = status;
   for (const listener of statusListeners) {
     listener(status);
@@ -351,4 +353,101 @@ export function startRelayAutoSync(getPeerId: () => string | null): () => void {
     window.removeEventListener('offline', handleOffline);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   };
+}
+
+/**
+ * Hydrate local IndexedDB from the AWS cloud relay on startup so a fresh
+ * device picks up incidents reported by other devices instead of starting empty.
+ */
+export async function hydrateFromAws(peerId: string): Promise<{ hydrated: number }> {
+  if (typeof window === 'undefined') return { hydrated: 0 };
+  if (!isAwsSyncConfigured() || !isBrowserOnline()) return { hydrated: 0 };
+
+  setRelayStatus('syncing');
+  let hydrated = 0;
+  try {
+    const { ok, items } = await fetchAwsSyncRecords();
+    if (!ok) {
+      setRelayStatus('error');
+      return { hydrated: 0 };
+    }
+
+    for (const raw of items) {
+      const rec = (raw ?? {}) as Record<string, unknown>;
+
+      // SyncEvent shape (preferred): apply through the normal engine.
+      if (rec.entityKind && rec.id != null && rec.payload) {
+        const evt = rec as unknown as SyncEvent;
+        try {
+          const already = await isEventProcessed(evt.id, peerId);
+          if (!already) {
+            await applyEvent(evt, peerId);
+            await markEventProcessed(evt.id, peerId, evt.sourcePeerId ?? peerId);
+            hydrated++;
+          }
+        } catch (e) {
+          console.warn('[relayClient] Failed to apply AWS event:', evt.id, e);
+        }
+        try {
+          const exists = await db.syncEvents.get(evt.id);
+          if (!exists) {
+            await db.syncEvents.put({
+              ...evt,
+              status: 'acknowledged',
+              deliveredAt: Date.now(),
+            });
+          }
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+
+      // Incident-shaped record fallback.
+      if (typeof rec.title === 'string' && rec.id != null) {
+        try {
+          const incidentId = String(rec.id);
+          const targetId = incidentId.startsWith(`${peerId}_`)
+            ? incidentId
+            : `${peerId}_${incidentId}`;
+          const existing = await db.incidents.get(targetId);
+          if (!existing) {
+            const inc: Incident = {
+              id: targetId,
+              peerId,
+              sourcePeerId: (rec.sourcePeerId as string) ?? peerId,
+              type: ((rec.type as Incident['type']) ?? 'other'),
+              title: rec.title as string,
+              description: (rec.description as string) ?? '',
+              severity: ((rec.severity as Incident['severity']) ?? 'medium'),
+              status: ((rec.status as Incident['status']) ?? 'active'),
+              lat: (rec.lat as number) ?? 0,
+              lng: (rec.lng as number) ?? 0,
+              locationLabel: (rec.locationLabel as string) ?? '',
+              peopleAffected: (rec.peopleAffected as number) ?? 0,
+              verified: (rec.verified as boolean) ?? false,
+              version: (rec.version as number) ?? 1,
+              createdAt: (rec.createdAt as number) ?? Date.now(),
+              updatedAt: (rec.updatedAt as number) ?? Date.now(),
+              isDemo: (rec.isDemo as boolean) ?? false,
+              syncedToAws: true,
+            };
+            await db.incidents.put(inc);
+            hydrated++;
+          }
+        } catch (e) {
+          console.warn('[relayClient] Failed to hydrate AWS incident:', rec.id, e);
+        }
+      }
+    }
+
+    if (hydrated > 0) {
+      notifyEventIngested();
+    }
+    setRelayStatus('connected');
+  } catch (e) {
+    console.warn('[relayClient] Hydrate from AWS failed:', e);
+    setRelayStatus('error');
+  }
+  return { hydrated };
 }

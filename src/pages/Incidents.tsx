@@ -6,7 +6,8 @@ import {
   severityColor, statusColor, formatTime, EmptyState,
 } from '@/components/ui';
 import { broadcastEvent } from '@/engine/sync';
-import { subscribeEventIngested } from '@/engine/relayClient';
+import { subscribeEventIngested, setRelayStatus } from '@/engine/relayClient';
+import { flushPendingToAws, isAwsSyncConfigured, isBrowserOnline } from '@/engine/awsSync';
 import { TACTICAL_LOCATIONS, CITIES, type TacticalLocation } from '@/lib/locations';
 import type { Incident, IncidentType, IncidentSeverity, IncidentStatus } from '@/types';
 import {
@@ -55,6 +56,18 @@ export function Incidents() {
     ? incidents
     : incidents.filter((i) => i.status === filterStatus);
 
+  const pushToAws = useCallback(async () => {
+    if (!isAwsSyncConfigured() || !isBrowserOnline()) return;
+    setRelayStatus('syncing');
+    try {
+      const pending = await db.syncEvents.where('status').equals('pending').toArray();
+      const res = await flushPendingToAws(pending);
+      setRelayStatus(res.attempted && !res.ok ? 'error' : 'connected');
+    } catch {
+      setRelayStatus('error');
+    }
+  }, []);
+
   const handleCreate = async (data: Partial<Incident>) => {
     if (!currentPeerId) return;
     const inc: Incident = {
@@ -78,6 +91,7 @@ export function Incidents() {
     };
     await db.incidents.put(inc);
     await broadcastEvent(currentPeerId, 'incident', inc.id, 'create', inc as unknown as Record<string, unknown>, 1, false);
+    await pushToAws();
     await loadData();
     setShowForm(false);
     toast('Incident reported successfully and queued to outbox', 'success');
@@ -93,6 +107,7 @@ export function Incidents() {
     };
     await db.incidents.put(updated);
     await broadcastEvent(editingIncident.peerId, 'incident', editingIncident.id, 'update', updated as unknown as Record<string, unknown>, updated.version, editingIncident.isDemo);
+    await pushToAws();
     await loadData();
     setEditingIncident(null);
     toast('Incident updated and change queued to outbox', 'success');
@@ -102,6 +117,7 @@ export function Incidents() {
     const updated = { ...inc, verified: !inc.verified, version: inc.version + 1, updatedAt: Date.now() };
     await db.incidents.put(updated);
     await broadcastEvent(inc.peerId, 'incident', inc.id, 'update', updated as unknown as Record<string, unknown>, updated.version, inc.isDemo);
+    await pushToAws();
     await loadData();
     toast(`Incident ${updated.verified ? 'verified' : 'unverified'}`, 'success');
   };
@@ -110,6 +126,7 @@ export function Incidents() {
     const updated = { ...inc, status, version: inc.version + 1, updatedAt: Date.now() };
     await db.incidents.put(updated);
     await broadcastEvent(inc.peerId, 'incident', inc.id, 'update', updated as unknown as Record<string, unknown>, updated.version, inc.isDemo);
+    await pushToAws();
     await loadData();
     toast(`Status changed to ${status}`, 'success');
   };
@@ -117,6 +134,7 @@ export function Incidents() {
   const handleDelete = async (inc: Incident) => {
     await db.incidents.delete(inc.id);
     await broadcastEvent(inc.peerId, 'incident', inc.id, 'delete', {}, inc.version + 1, inc.isDemo);
+    await pushToAws();
     await loadData();
     toast('Incident deleted', 'info');
   };

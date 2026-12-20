@@ -16,11 +16,13 @@ import { SyncQueue } from "@/pages/SyncQueue";
 import { Conflicts } from "@/pages/Conflicts";
 import { SystemTest } from "@/pages/SystemTest";
 import { togglePeerLink as togglePeerLinkDirect, syncQueueWithAws } from "@/engine/sync";
+import { isAwsSyncConfigured } from "@/engine/awsSync";
 import {
   startRelayAutoSync,
   syncWithCloudRelay,
   subscribeRelayStatus,
   subscribeEventIngested,
+  hydrateFromAws,
   type RelaySyncStatus,
 } from "@/engine/relayClient";
 
@@ -111,6 +113,12 @@ export function App() {
       }
     })();
   }, [refreshPeers]);
+
+  useEffect(() => {
+    if (!currentPeerId) return;
+    if (!isAwsSyncConfigured()) return;
+    hydrateFromAws(currentPeerId).catch(() => {});
+  }, [currentPeerId]);
 
   const appState: AppState = {
     currentPeerId,

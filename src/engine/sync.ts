@@ -69,8 +69,11 @@ export async function broadcastEvent(
 ): Promise<SyncEvent[]> {
   const peers = await db.peers.toArray();
   const otherPeers = peers.filter((p) => p.id !== sourcePeerId);
+  // Ensure there is at least one pending sync event for the AWS cloud relay even
+  // when there are no other peers, so cross-device sync still propagates.
+  const targets = otherPeers.length > 0 ? otherPeers : [{ id: sourcePeerId } as Peer];
   const events: SyncEvent[] = [];
-  for (const peer of otherPeers) {
+  for (const peer of targets) {
     const evt = await createEvent(
       sourcePeerId,
       peer.id,
