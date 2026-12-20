@@ -33,10 +33,13 @@ export async function fetchAwsSyncRecords(): Promise<{ ok: boolean; items: unkno
     return { ok: false, items: [], error: "offline" };
   }
   const base = getAwsSyncUrl();
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
   try {
     const res = await fetch(`${base}/incidents`, {
       method: "GET",
       headers: { Accept: "application/json" },
+      signal: controller?.signal,
     });
     if (!res.ok) {
       return { ok: false, items: [], error: `AWS fetch failed (${res.status})` };
@@ -55,6 +58,8 @@ export async function fetchAwsSyncRecords(): Promise<{ ok: boolean; items: unkno
     return { ok: true, items };
   } catch {
     return { ok: false, items: [], error: "AWS fetch request failed" };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -115,6 +120,7 @@ export async function flushPendingToAws(pendingEvents?: SyncEvent[]): Promise<{
       ...payload,
       id: evt.id,
       eventId: evt.id,
+      entityId: evt.entityId,
       entityKind: evt.entityKind,
       eventKind: evt.eventKind,
       sourcePeerId: evt.sourcePeerId,

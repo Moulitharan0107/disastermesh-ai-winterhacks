@@ -355,14 +355,23 @@ export function startRelayAutoSync(getPeerId: () => string | null): () => void {
   };
 }
 
+const HYDRATE_MIN_INTERVAL_MS = 30000;
+let hydrateInProgress = false;
+let lastHydrateAt = 0;
+
 /**
  * Hydrate local IndexedDB from the AWS cloud relay on startup so a fresh
  * device picks up incidents reported by other devices instead of starting empty.
+ * Guarded against re-entrancy and throttled to once per interval per session.
  */
 export async function hydrateFromAws(peerId: string): Promise<{ hydrated: number }> {
   if (typeof window === 'undefined') return { hydrated: 0 };
   if (!isAwsSyncConfigured() || !isBrowserOnline()) return { hydrated: 0 };
+  if (hydrateInProgress) return { hydrated: 0 };
+  if (Date.now() - lastHydrateAt < HYDRATE_MIN_INTERVAL_MS) return { hydrated: 0 };
 
+  hydrateInProgress = true;
+  lastHydrateAt = Date.now();
   setRelayStatus('syncing');
   let hydrated = 0;
   try {
@@ -377,7 +386,13 @@ export async function hydrateFromAws(peerId: string): Promise<{ hydrated: number
 
       // SyncEvent shape (preferred): apply through the normal engine.
       if (rec.entityKind && rec.id != null && rec.payload) {
-        const evt = rec as unknown as SyncEvent;
+        const payload = (rec.payload ?? {}) as Record<string, unknown>;
+        const evt: SyncEvent = {
+          ...(rec as unknown as SyncEvent),
+          id: String(rec.id),
+          entityId: String(rec.entityId ?? payload.id ?? rec.id),
+          payload,
+        };
         try {
           const already = await isEventProcessed(evt.id, peerId);
           if (!already) {
@@ -441,13 +456,15 @@ export async function hydrateFromAws(peerId: string): Promise<{ hydrated: number
       }
     }
 
-    if (hydrated > 0) {
+    if (items.length > 0) {
       notifyEventIngested();
     }
     setRelayStatus('connected');
   } catch (e) {
     console.warn('[relayClient] Hydrate from AWS failed:', e);
     setRelayStatus('error');
+  } finally {
+    hydrateInProgress = false;
   }
   return { hydrated };
 }
